@@ -1,0 +1,1216 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  Activity, 
+  ShieldAlert, 
+  UserPlus, 
+  LayoutDashboard, 
+  Clock, 
+  Search, 
+  Users, 
+  CheckCircle, 
+  LogOut, 
+  Sparkles, 
+  AlertTriangle, 
+  Printer, 
+  Stethoscope, 
+  Check, 
+  AlertCircle,
+  HelpCircle,
+  ChevronRight,
+  TrendingUp,
+  User,
+  Heart,
+  FileText,
+  FileSpreadsheet
+} from 'lucide-react';
+import { clasificarPaciente } from './triageService';
+
+// Datos iniciales de prueba (se guardan en localStorage)
+const INITIAL_PATIENTS = [
+  {
+    id: '1',
+    nombre: 'Carlos Mendoza',
+    edad: 45,
+    genero: 'Masculino',
+    sintomas: 'Dolor opresivo en el pecho irradiado al brazo izquierdo, sudoración fría y dificultad para respirar.',
+    tiempo_sintomas: '30 minutos',
+    dolor: 9,
+    dificultad_respiratoria: true,
+    fiebre: false,
+    nauseas: true,
+    perdida_conciencia: false,
+    prioridad: 'CRÍTICA',
+    nivel: '1',
+    area: 'Shock Room / Reanimación',
+    recomendacion: 'Sospecha de Síndrome Coronario Agudo (Infarto). Tomar electrocardiograma de 12 derivaciones en menos de 10 minutos. Canalizar dos vías periféricas, iniciar oxigenoterapia si sat < 94% y alertar a cardiólogo de guardia.',
+    created_at: new Date(Date.now() - 1000 * 60 * 15).toISOString()
+  },
+  {
+    id: '2',
+    nombre: 'Sofía Guerrero',
+    edad: 28,
+    genero: 'Femenino',
+    sintomas: 'Fiebre alta persistente, dolor abdominal agudo en fosa ilíaca derecha y náuseas constantes.',
+    tiempo_sintomas: '12 horas',
+    dolor: 8,
+    dificultad_respiratoria: false,
+    fiebre: true,
+    nauseas: true,
+    perdida_conciencia: false,
+    prioridad: 'URGENTE',
+    nivel: '2',
+    area: 'Emergencia General',
+    recomendacion: 'Evaluación quirúrgica prioritaria por sospecha de apendicitis aguda. Canalizar vía periférica y mantener en ayuno estricto (NPO) para ecografía de urgencia.',
+    created_at: new Date(Date.now() - 1000 * 60 * 45).toISOString()
+  },
+  {
+    id: '3',
+    nombre: 'Alejandro Ruiz',
+    edad: 62,
+    genero: 'Masculino',
+    sintomas: 'Tos productiva con expectoración verdosa, fiebre moderada y fatiga moderada al caminar.',
+    tiempo_sintomas: '3 días',
+    dolor: 5,
+    dificultad_respiratoria: true,
+    fiebre: true,
+    nauseas: false,
+    perdida_conciencia: false,
+    prioridad: 'ESTABLE',
+    nivel: '3',
+    area: 'Consulta Rápida / Triage',
+    recomendacion: 'Monitoreo de saturación de oxígeno. Posible neumonía adquirida en la comunidad. Se sugiere radiografía de tórax e hidratación oral abundante.',
+    created_at: new Date(Date.now() - 1000 * 60 * 90).toISOString()
+  },
+  {
+    id: '4',
+    nombre: 'María Paula Rojas',
+    edad: 19,
+    genero: 'Femenino',
+    sintomas: 'Dolor de garganta severo al tragar, congestión nasal leve sin dificultad para respirar.',
+    tiempo_sintomas: '2 días',
+    dolor: 3,
+    dificultad_respiratoria: false,
+    fiebre: false,
+    nauseas: false,
+    perdida_conciencia: false,
+    prioridad: 'LEVE',
+    nivel: '4',
+    area: 'Consulta Externa',
+    recomendacion: 'Tratamiento sintomático para cuadro respiratorio alto de probable etiología viral. Reposo, analgésicos comunes e hidratación abundante. Derivar a consulta externa.',
+    created_at: new Date(Date.now() - 1000 * 60 * 120).toISOString()
+  }
+];
+
+export default function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+
+  const [currentTab, setCurrentTab] = useState('dashboard');
+  const [patients, setPatients] = useState(() => {
+    const saved = localStorage.getItem('triage_patients');
+    return saved ? JSON.parse(saved) : INITIAL_PATIENTS;
+  });
+
+  // Almacenar el ID del paciente seleccionado en el panel de detalles (Master-Detail)
+  const [selectedPatientId, setSelectedPatientId] = useState(null);
+
+  useEffect(() => {
+    localStorage.setItem('triage_patients', JSON.stringify(patients));
+  }, [patients]);
+
+  const [formData, setFormData] = useState({
+    nombre: '',
+    edad: '',
+    genero: 'Masculino',
+    sintomas: '',
+    tiempoSintomas: '',
+    pain: 5,
+    dificultadRespiratoria: false,
+    fiebre: false,
+    nauseas: false,
+    perdidaConciencia: false
+  });
+
+  const [formErrors, setFormErrors] = useState({});
+  const [evaluationResult, setEvaluationResult] = useState(null);
+  const [isEvaluating, setIsEvaluating] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterPriority, setFilterPriority] = useState('TODOS');
+  const [showCriticalAlert, setShowCriticalAlert] = useState(false);
+  const [lastCriticalPatient, setLastCriticalPatient] = useState(null);
+  const [showTicketModal, setShowTicketModal] = useState(false);
+  const [selectedTicketPatient, setSelectedTicketPatient] = useState(null);
+
+  const handleLogin = (e) => {
+    e.preventDefault();
+    if (!username.trim() || !password.trim()) {
+      setLoginError('Ingresa tu usuario y contraseña de personal.');
+      return;
+    }
+    const userLower = username.toLowerCase();
+    if (userLower === 'admin' || userLower === 'recepcion' || userLower === 'medico') {
+      setIsAuthenticated(true);
+      setLoginError('');
+    } else {
+      setLoginError('Usuario no reconocido. Prueba con "admin", "recepcion" o "medico".');
+    }
+  };
+
+  const validateForm = () => {
+    const errors = {};
+    if (!formData.nombre.trim()) errors.nombre = 'El nombre completo es obligatorio.';
+    if (!formData.edad) errors.edad = 'La edad es obligatoria.';
+    else {
+      const ageNum = parseInt(formData.edad);
+      if (isNaN(ageNum) || ageNum < 0 || ageNum > 120) {
+        errors.edad = 'Ingresa una edad válida (0-120).';
+      }
+    }
+    if (!formData.sintomas.trim()) errors.sintomas = 'La descripción de los síntomas es obligatoria.';
+    else if (formData.sintomas.trim().length < 10) errors.sintomas = 'Describe los síntomas con mayor detalle clínico.';
+    if (!formData.tiempoSintomas.trim()) errors.tiempoSintomas = 'Indica el tiempo transcurrido con los síntomas.';
+    
+    setFormErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handleEvaluateTriage = async (e) => {
+    e.preventDefault();
+    if (!validateForm()) return;
+    
+    setIsEvaluating(true);
+    try {
+      const result = await clasificarPaciente(formData);
+      if (result.success) {
+        setEvaluationResult({
+          ...result.data,
+          paciente: {
+            ...formData,
+            edad: parseInt(formData.edad)
+          }
+        });
+        setCurrentTab('result');
+      } else {
+        alert('Error en el servicio de IA. Inténtalo de nuevo.');
+      }
+    } catch (error) {
+      console.error(error);
+      alert('Error inesperado durante la evaluación.');
+    } finally {
+      setIsEvaluating(false);
+    }
+  };
+
+  const handleConfirmAdmission = () => {
+    if (!evaluationResult) return;
+    
+    const newPatient = {
+      id: Date.now().toString(),
+      nombre: evaluationResult.paciente.nombre,
+      edad: evaluationResult.paciente.edad,
+      genero: evaluationResult.paciente.genero,
+      sintomas: evaluationResult.paciente.sintomas,
+      tiempo_sintomas: evaluationResult.paciente.tiempoSintomas,
+      dolor: evaluationResult.paciente.pain,
+      dificultad_respiratoria: evaluationResult.paciente.dificultadRespiratoria,
+      fiebre: evaluationResult.paciente.fiebre,
+      nauseas: evaluationResult.paciente.nauseas,
+      perdida_conciencia: evaluationResult.paciente.perdidaConciencia,
+      prioridad: evaluationResult.prioridad,
+      nivel: evaluationResult.nivel,
+      area: evaluationResult.area,
+      recomendacion: evaluationResult.recomendacion,
+      created_at: new Date().toISOString()
+    };
+    
+    if (newPatient.prioridad === 'CRÍTICA') {
+      setLastCriticalPatient(newPatient);
+      setShowCriticalAlert(true);
+      try {
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        
+        const playBeep = (delay, frequency, duration) => {
+          const osc = audioContext.createOscillator();
+          const gain = audioContext.createGain();
+          osc.connect(gain);
+          gain.connect(audioContext.destination);
+          
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(frequency, audioContext.currentTime + delay);
+          gain.gain.setValueAtTime(0.04, audioContext.currentTime + delay);
+          gain.gain.exponentialRampToValueAtTime(0.0001, audioContext.currentTime + delay + duration);
+          
+          osc.start(audioContext.currentTime + delay);
+          osc.stop(audioContext.currentTime + delay + duration);
+        };
+
+        playBeep(0, 600, 0.12);
+        playBeep(0.18, 600, 0.12);
+      } catch (e) {
+        console.warn('Audio Context bloqueado.');
+      }
+    }
+    
+    setPatients([newPatient, ...patients]);
+    setSelectedPatientId(newPatient.id); // Seleccionar inmediatamente al nuevo paciente
+    
+    setFormData({
+      nombre: '',
+      edad: '',
+      genero: 'Masculino',
+      sintomas: '',
+      tiempoSintomas: '',
+      pain: 5,
+      dificultadRespiratoria: false,
+      fiebre: false,
+      nauseas: false,
+      perdidaConciencia: false
+    });
+    setEvaluationResult(null);
+    setCurrentTab('dashboard');
+  };
+
+  const handleDischargePatient = (id, e) => {
+    e.stopPropagation();
+    if (window.confirm('¿Confirmar atención médica y dar de alta de la cola activa?')) {
+      const updatedPatients = patients.filter(p => p.id !== id);
+      setPatients(updatedPatients);
+      if (selectedPatientId === id) {
+        setSelectedPatientId(updatedPatients[0]?.id || null);
+      }
+    }
+  };
+
+  const handleEditDraft = () => {
+    setCurrentTab('register');
+    setEvaluationResult(null);
+  };
+
+  const getPriorityWeight = (priority) => {
+    switch (priority) {
+      case 'CRÍTICA': return 4;
+      case 'URGENTE': return 3;
+      case 'ESTABLE': return 2;
+      case 'LEVE': return 1;
+      default: return 0;
+    }
+  };
+
+  const getPriorityBadgeClass = (priority) => {
+    switch (priority) {
+      case 'CRÍTICA': return 'badge-triage-1';
+      case 'URGENTE': return 'badge-triage-2';
+      case 'ESTABLE': return 'badge-triage-3';
+      case 'LEVE': return 'badge-triage-4';
+      default: return 'badge-triage-5';
+    }
+  };
+
+  const getPriorityDotColor = (priority) => {
+    switch (priority) {
+      case 'CRÍTICA': return 'bg-red-600';
+      case 'URGENTE': return 'bg-orange-500';
+      case 'ESTABLE': return 'bg-green-600';
+      case 'LEVE': return 'bg-blue-600';
+      default: return 'bg-slate-500';
+    }
+  };
+
+  const sortedPatients = [...patients]
+    .filter(patient => {
+      const matchSearch = 
+        patient.nombre.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        patient.sintomas.toLowerCase().includes(searchQuery.toLowerCase());
+      
+      const matchPriority = filterPriority === 'TODOS' || patient.prioridad === filterPriority;
+      
+      return matchSearch && matchPriority;
+    })
+    .sort((a, b) => {
+      const weightA = getPriorityWeight(a.prioridad);
+      const weightB = getPriorityWeight(b.prioridad);
+      if (weightA !== weightB) return weightB - weightA;
+      return new Date(a.created_at) - new Date(b.created_at);
+    });
+
+  // Resolver el paciente seleccionado para mostrarlo en el panel de detalle
+  const activePatient = sortedPatients.find(p => p.id === selectedPatientId) || sortedPatients[0] || null;
+
+  const stats = {
+    total: patients.length,
+    critico: patients.filter(p => p.prioridad === 'CRÍTICA').length,
+    urgente: patients.filter(p => p.prioridad === 'URGENTE').length,
+    estable: patients.filter(p => p.prioridad === 'ESTABLE').length,
+    leve: patients.filter(p => p.prioridad === 'LEVE').length,
+  };
+
+  const getWaitTime = (isoString) => {
+    const elapsedMs = Date.now() - new Date(isoString).getTime();
+    const mins = Math.floor(elapsedMs / (1000 * 60));
+    if (mins < 1) return 'Ahora';
+    if (mins < 60) return `${mins}m`;
+    const hours = Math.floor(mins / 60);
+    return `${hours}h`;
+  };
+
+  // VISTA DE LOGIN: LIMPIA, PROFESIONAL E INSTITUCIONAL
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6 selection:bg-blue-200">
+        <div className="w-full max-w-sm bg-white border border-slate-200 rounded-xl p-8 shadow-sm relative">
+          
+          <div className="flex flex-col items-center mb-8">
+            <div className="w-12 h-12 bg-blue-50 border border-blue-100 text-blue-600 rounded-full flex items-center justify-center mb-4">
+              <Stethoscope className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900">
+              MediTriage AI
+            </h1>
+            <p className="text-xs text-slate-500 mt-1 font-semibold uppercase tracking-wider text-center">
+              Estación de Trabajo • Control Clínico
+            </p>
+          </div>
+
+          <form onSubmit={handleLogin} className="space-y-4">
+            {loginError && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-3 py-2 rounded-lg text-xs flex items-center gap-1.5 animate-fadeIn">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
+                <span className="font-semibold">{loginError}</span>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label className="text-[10px] uppercase font-bold tracking-wider text-slate-500 block pl-0.5">Identificador de Usuario</label>
+              <input
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="ej: admin, medico"
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all font-medium"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[10px] uppercase font-bold tracking-wider text-slate-500 block pl-0.5">Contraseña Corporativa</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all font-medium"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg transition-colors text-xs mt-4 cursor-pointer shadow-sm uppercase tracking-wider"
+            >
+              Autenticar Ingreso
+            </button>
+            
+            <div className="text-[10px] text-center text-slate-400 font-semibold tracking-normal mt-4">
+              Uso exclusivo para personal médico autorizado de guardia.
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex bg-slate-50 selection:bg-blue-100">
+      
+      {/* 1. BARRA LATERAL IZQUIERDA DE NAVEGACIÓN (Layout de Software Profesional) */}
+      <aside className="w-60 bg-slate-900 text-slate-350 flex flex-col shrink-0 z-30 relative select-none">
+        
+        {/* Encabezado Logo */}
+        <div className="p-5 border-b border-slate-800 flex items-center gap-3">
+          <div className="w-8 h-8 bg-blue-600/10 border border-blue-500/20 text-blue-500 rounded-lg flex items-center justify-center">
+            <Stethoscope className="w-4.5 h-4.5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-white tracking-tight">MediTriage AI</h2>
+            <span className="text-[9px] uppercase font-bold text-slate-500 tracking-wider">Guardia de Urgencia</span>
+          </div>
+        </div>
+
+        {/* Links de Navegación Fijos */}
+        <nav className="flex-1 p-4 space-y-1.5">
+          <button
+            onClick={() => setCurrentTab('dashboard')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer text-left ${
+              currentTab === 'dashboard'
+                ? 'bg-slate-800 text-white border-l-2 border-blue-500'
+                : 'text-slate-400 hover:bg-slate-800/40 hover:text-slate-200'
+            }`}
+          >
+            <LayoutDashboard className="w-4 h-4" />
+            Cola de Urgencias
+          </button>
+          
+          <button
+            onClick={() => {
+              setCurrentTab('register');
+              setEvaluationResult(null);
+            }}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer text-left ${
+              currentTab === 'register'
+                ? 'bg-slate-800 text-white border-l-2 border-blue-500'
+                : 'text-slate-400 hover:bg-slate-800/40 hover:text-slate-200'
+            }`}
+          >
+            <UserPlus className="w-4 h-4" />
+            Registrar Ingreso
+          </button>
+        </nav>
+
+        {/* Bloque Inferior de Cuenta e Info */}
+        <div className="p-4 border-t border-slate-850 bg-slate-950/20 space-y-3">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 font-bold text-xs">
+              DV
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-white truncate">Dr. Valenzuela</p>
+              <p className="text-[9px] text-slate-500 uppercase font-bold tracking-wider truncate">Médico de Triage</p>
+            </div>
+          </div>
+
+          <button
+            onClick={() => setIsAuthenticated(false)}
+            className="w-full bg-slate-850 hover:bg-red-900/20 border border-slate-800 hover:border-red-950 text-slate-400 hover:text-red-400 font-bold py-1.5 px-3 rounded-md text-[10px] uppercase tracking-wider transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Cerrar Sesión
+          </button>
+        </div>
+
+      </aside>
+
+      {/* 2. AREA DE TRABAJO PRINCIPAL (A la derecha del sidebar) */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        
+        {/* Cabecera del Sistema */}
+        <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between shrink-0 select-none">
+          <div className="flex items-center gap-3">
+            <h1 className="text-sm font-bold text-slate-800 uppercase tracking-wider">
+              {currentTab === 'dashboard' ? 'Estación de Triage' : 
+               currentTab === 'register' ? 'Admisión Médica' : 'Valoración de Emergencia'}
+            </h1>
+          </div>
+
+          {/* Información del Estado del Servidor */}
+          <div className="flex items-center gap-4 text-xs font-medium text-slate-500">
+            <div className="flex items-center gap-1.5 bg-slate-100 px-2.5 py-1 rounded border border-slate-200 text-[10px] font-semibold uppercase tracking-wider">
+              <span className="h-1.5 w-1.5 rounded-full bg-green-500"></span>
+              <span>{import.meta.env.VITE_LOCAL_MOCK_API === 'true' ? 'Simulador Local Activo' : 'Ecosistema n8n'}</span>
+            </div>
+          </div>
+        </header>
+
+        {/* ALERTA CRÍTICA TOP (Sutil y médica) */}
+        {showCriticalAlert && lastCriticalPatient && (
+          <div className="bg-red-50 border-b border-red-200 px-6 py-2 flex items-center justify-between gap-4 animate-fadeIn shrink-0">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-red-600 animate-pulse" />
+              <span className="text-xs text-red-800 font-medium">
+                <strong>ATENCIÓN:</strong> Paciente crítico <strong className="text-red-950 font-bold">{lastCriticalPatient.nombre}</strong> ingresado. Se sugiere traslado inmediato a {lastCriticalPatient.area}.
+              </span>
+            </div>
+            <button 
+              onClick={() => setShowCriticalAlert(false)}
+              className="text-[9px] uppercase font-bold tracking-wider bg-red-100 hover:bg-red-200 text-red-700 hover:text-red-800 px-2.5 py-1 rounded transition-colors cursor-pointer"
+            >
+              Descartar
+            </button>
+          </div>
+        )}
+
+        {/* Contenido Dinámico con Scroll Dedicado */}
+        <div className="flex-1 p-6 overflow-y-auto no-scrollbar bg-slate-50">
+
+          {/* ========================================================================= */}
+          {/* SEC 1: DASHBOARD MASTER-DETAIL PROFESIONAL                                */}
+          {/* ========================================================================= */}
+          {currentTab === 'dashboard' && (
+            <div className="space-y-5 animate-fadeIn">
+              
+              {/* Barra de Contadores Compacta y Limpia */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="clinical-card p-3 flex flex-col justify-center">
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">Total Activos</span>
+                  <span className="text-lg font-bold text-slate-800 mt-1 block">{stats.total}</span>
+                </div>
+                <div className="clinical-card p-3 flex flex-col justify-center border-l-red-500 border-l-4">
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">N1 - Crítico</span>
+                  <span className="text-lg font-bold text-red-600 mt-1 block">{stats.critico}</span>
+                </div>
+                <div className="clinical-card p-3 flex flex-col justify-center border-l-orange-500 border-l-4">
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">N2 - Urgente</span>
+                  <span className="text-lg font-bold text-orange-600 mt-1 block">{stats.urgente}</span>
+                </div>
+                <div className="clinical-card p-3 flex flex-col justify-center border-l-green-500 border-l-4">
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">N3 - Estable</span>
+                  <span className="text-lg font-bold text-green-600 mt-1 block">{stats.estable}</span>
+                </div>
+                <div className="clinical-card p-3 flex flex-col justify-center border-l-blue-500 border-l-4 col-span-2 sm:col-span-1">
+                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">N4 - Leve</span>
+                  <span className="text-lg font-bold text-blue-600 mt-1 block">{stats.leve}</span>
+                </div>
+              </div>
+
+              {/* GRID MASTER-DETAIL DE 12 COLUMNAS */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                
+                {/* COLA DE TRABAJO IZQUIERDA (5 columnas) */}
+                <div className="lg:col-span-5 space-y-3">
+                  
+                  {/* Búsqueda y Filtros */}
+                  <div className="clinical-card p-3 space-y-3 select-none">
+                    
+                    {/* Búsqueda */}
+                    <div className="relative">
+                      <Search className="absolute left-2.5 top-2.5 w-3.5 h-3.5 text-slate-400" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Buscar por paciente o síntomas..."
+                        className="w-full bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all font-medium"
+                      />
+                    </div>
+
+                    {/* Filtros Pastel de Triage */}
+                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+                      {['TODOS', 'CRÍTICA', 'URGENTE', 'ESTABLE', 'LEVE'].map((priority) => (
+                        <button
+                          key={priority}
+                          onClick={() => setFilterPriority(priority)}
+                          className={`px-2.5 py-1 rounded text-[9px] font-bold uppercase tracking-wider shrink-0 transition-colors cursor-pointer ${
+                            filterPriority === priority
+                              ? 'bg-slate-800 text-white shadow-sm'
+                              : 'bg-slate-50 text-slate-500 border border-slate-200 hover:bg-slate-100 hover:text-slate-700'
+                          }`}
+                        >
+                          {priority}
+                        </button>
+                      ))}
+                    </div>
+
+                  </div>
+
+                  {/* Listado de Pacientes */}
+                  <div className="space-y-2 max-h-[480px] overflow-y-auto pr-1 no-scrollbar select-none">
+                    {sortedPatients.length > 0 ? (
+                      sortedPatients.map((patient) => {
+                        const isSelected = activePatient?.id === patient.id;
+                        return (
+                          <div
+                            key={patient.id}
+                            onClick={() => setSelectedPatientId(patient.id)}
+                            className={`clinical-card clinical-card-hover p-3 cursor-pointer flex items-center justify-between gap-3 ${getPriorityBadgeClass(patient.prioridad)} ${
+                              isSelected 
+                                ? 'ring-2 ring-slate-800 border-transparent shadow' 
+                                : ''
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              {/* Avatar Médico de Triage */}
+                              <div className="w-8 h-8 rounded-lg bg-white/60 border border-white/80 flex items-center justify-center font-bold text-xs shrink-0 text-slate-700">
+                                {patient.nombre.substring(0,2).toUpperCase()}
+                              </div>
+
+                              <div className="min-w-0">
+                                <h3 className="text-xs font-bold text-slate-800 truncate">{patient.nombre}</h3>
+                                <p className="text-[10px] text-slate-500 font-semibold mt-0.5">
+                                  {patient.edad} años • {patient.genero}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-col items-end shrink-0 gap-1.5">
+                              <span className="text-[9px] text-slate-500 flex items-center gap-1 font-bold">
+                                <Clock className="w-3 h-3 text-slate-400" />
+                                {getWaitTime(patient.created_at)}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <span className={`h-1.5 w-1.5 rounded-full ${getPriorityDotColor(patient.prioridad)}`}></span>
+                                <span className="text-[8px] font-bold uppercase tracking-widest text-slate-500">
+                                  N{patient.nivel}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="py-12 text-center space-y-2 clinical-card">
+                        <AlertTriangle className="w-8 h-8 text-slate-300 mx-auto" />
+                        <h4 className="text-xs font-bold text-slate-500">Sin pacientes en la cola</h4>
+                        <p className="text-[10px] text-slate-400 max-w-xs mx-auto font-medium px-4 leading-normal">
+                          No se han ingresado pacientes activos en este filtro, o la búsqueda no coincide.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                </div>
+
+                {/* DETALLE CLÍNICO Y PANEL DE ACCIONES (7 columnas) */}
+                <div className="lg:col-span-7">
+                  {activePatient ? (
+                    <div className="clinical-card overflow-hidden flex flex-col fade-in-quick shadow-md">
+                      
+                      {/* Cabecera Ficha */}
+                      <div className="p-5 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                        <div>
+                          <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">Registro Médico Activo</span>
+                          <h2 className="text-base font-extrabold text-slate-900 mt-1 flex items-center gap-2">
+                            {activePatient.nombre}
+                            <span className="text-xs font-medium text-slate-500">
+                              ({activePatient.edad} años, {activePatient.genero})
+                            </span>
+                          </h2>
+                        </div>
+                        
+                        {/* Triage Badge oficial */}
+                        <div className={`px-3 py-1.5 rounded-lg border text-xs font-bold uppercase tracking-wider text-center ${getPriorityBadgeClass(activePatient.prioridad)}`}>
+                          Nivel {activePatient.nivel} • {activePatient.prioridad}
+                        </div>
+                      </div>
+
+                      {/* Cuerpo de la ficha médica */}
+                      <div className="p-5 space-y-5">
+                        
+                        {/* Grilla de Datos de Admisión */}
+                        <div className="grid grid-cols-2 gap-4 border-b border-slate-100 pb-4 text-xs font-semibold">
+                          <div>
+                            <span className="text-slate-400 block uppercase text-[9px] tracking-wider font-bold">Área de Derivación Asignada</span>
+                            <span className="text-slate-800 text-xs block mt-1 font-bold">{activePatient.area}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block uppercase text-[9px] tracking-wider font-bold">Tiempo transcurrido en espera</span>
+                            <span className="text-slate-800 text-xs block mt-1 flex items-center gap-1 font-bold">
+                              <Clock className="w-3.5 h-3.5 text-blue-500" />
+                              {getWaitTime(activePatient.created_at)} en guardia
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Descripción de síntomas */}
+                        <div className="space-y-1.5">
+                          <h4 className="text-[9px] uppercase font-bold tracking-wider text-slate-400">Cuadro Clínico de Ingreso</h4>
+                          <div className="bg-slate-50 border border-slate-200 p-4 rounded-lg text-xs leading-relaxed text-slate-700 font-medium">
+                            {activePatient.sintomas}
+                          </div>
+                        </div>
+
+                        {/* Indicadores Clínicos */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                          
+                          {/* Dolor con bloques lineales */}
+                          <div className="space-y-2 bg-slate-50 border border-slate-200 p-3.5 rounded-lg flex flex-col justify-center select-none">
+                            <div className="flex justify-between text-[9px] font-bold tracking-wider text-slate-400 uppercase">
+                              <span>Intensidad de Dolor</span>
+                              <span className="text-slate-700">{activePatient.dolor}/10</span>
+                            </div>
+                            
+                            <div className="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden mt-1 flex gap-0.5">
+                              {[...Array(10)].map((_, i) => (
+                                <div 
+                                  key={i} 
+                                  className={`h-full flex-1 ${
+                                    i < activePatient.dolor 
+                                      ? activePatient.dolor >= 8 ? 'bg-red-500' : activePatient.dolor >= 5 ? 'bg-orange-500' : 'bg-green-600' 
+                                      : 'bg-slate-200'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            <span className="text-[9px] text-right font-bold text-slate-500 uppercase tracking-widest mt-1 block">
+                              {activePatient.dolor <= 3 ? 'Leve' : activePatient.dolor <= 6 ? 'Moderado' : activePatient.dolor <= 8 ? 'Severo' : 'Crítico'}
+                            </span>
+                          </div>
+
+                          {/* Flags Clínicos */}
+                          <div className="space-y-1.5 select-none">
+                            <h4 className="text-[9px] uppercase font-bold tracking-wider text-slate-400">Complicaciones Registradas</h4>
+                            <div className="flex flex-wrap gap-1.5">
+                              {activePatient.dificultad_respiratoria && (
+                                <span className="bg-red-50 border border-red-200 text-red-700 px-2.5 py-1 rounded text-[9px] font-bold uppercase tracking-wider">
+                                  Dificultad Respiratoria
+                                </span>
+                              )}
+                              {activePatient.fiebre && (
+                                <span className="bg-orange-50 border border-orange-200 text-orange-700 px-2.5 py-1 rounded text-[9px] font-bold uppercase tracking-wider">
+                                  Fiebre Alta
+                                </span>
+                              )}
+                              {activePatient.nauseas && (
+                                <span className="bg-blue-50 border border-blue-200 text-blue-700 px-2.5 py-1 rounded text-[9px] font-bold uppercase tracking-wider">
+                                  Náuseas / Vómitos
+                                </span>
+                              )}
+                              {activePatient.perdida_conciencia && (
+                                <span className="bg-purple-50 border border-purple-200 text-purple-700 px-2.5 py-1 rounded text-[9px] font-bold uppercase tracking-wider animate-pulse">
+                                  Pérdida Conciencia
+                                </span>
+                              )}
+                              {!activePatient.dificultad_respiratoria && !activePatient.fiebre && !activePatient.nauseas && !activePatient.perdida_conciencia && (
+                                <span className="bg-slate-100 border border-slate-200 text-slate-500 px-2.5 py-1 rounded text-[9px] font-bold uppercase tracking-wider">
+                                  Sin alarmas clínicas
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                        </div>
+
+                        {/* Bloque AI Clínico Oficial (Estilo Memorándum Azul Claro) */}
+                        <div className="bg-blue-50/60 border border-blue-150 p-4 rounded-xl space-y-2 relative">
+                          <div className="absolute top-3.5 right-3.5 text-blue-300">
+                            <Sparkles className="w-5 h-5" />
+                          </div>
+                          <span className="text-[10px] font-bold text-blue-700 uppercase tracking-widest flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5" />
+                            Directivas de Intervención y Triage Sugeridas (IA)
+                          </span>
+                          <p className="text-slate-700 leading-relaxed text-xs font-semibold">
+                            {activePatient.recomendacion}
+                          </p>
+                        </div>
+
+                      </div>
+
+                      {/* Pie de Ficha con Acciones */}
+                      <div className="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3">
+                        <span className="text-[9px] text-slate-400 font-bold uppercase tracking-wider pl-2">
+                          FICHA REF: #{activePatient.id.substring(8)}
+                        </span>
+
+                        <div className="flex items-center gap-2">
+                          {/* Imprimir Ticket */}
+                          <button
+                            onClick={() => {
+                              setSelectedTicketPatient(activePatient);
+                              setShowTicketModal(true);
+                            }}
+                            className="bg-white hover:bg-slate-100 border border-slate-200 hover:border-slate-350 text-slate-600 hover:text-slate-800 px-3.5 py-2 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center gap-1.5 cursor-pointer shadow-xs"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                            Imprimir Ticket
+                          </button>
+                          
+                          {/* Dar de Alta */}
+                          <button
+                            onClick={(e) => handleDischargePatient(activePatient.id, e)}
+                            className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm"
+                          >
+                            <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                            Dar de Alta
+                          </button>
+                        </div>
+                      </div>
+
+                    </div>
+                  ) : (
+                    // Estado vacío muy limpio
+                    <div className="clinical-card p-12 text-center space-y-4 shadow-sm">
+                      <div className="w-16 h-16 bg-slate-50 border border-slate-100 rounded-full flex items-center justify-center mx-auto text-slate-400">
+                        <Stethoscope className="w-8 h-8" />
+                      </div>
+                      <div className="space-y-1.5">
+                        <h4 className="text-xs font-bold text-slate-700">Ningún caso clínico seleccionado</h4>
+                        <p className="text-[10px] text-slate-500 max-w-xs mx-auto leading-relaxed font-semibold">
+                          Haz clic sobre un paciente en la lista de la cola de espera activa para cargar y analizar su historial diagnóstico y directrices clínicas.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+              </div>
+
+            </div>
+          )}
+
+          {/* ========================================================================= */}
+          {/* SEC 2: FORMULARIO DE ADMISIÓN CLÍNICO PROFESIONAL                         */}
+          {/* ========================================================================= */}
+          {currentTab === 'register' && (
+            <div className="max-w-xl mx-auto space-y-4 animate-fadeIn">
+              
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                <h2 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 uppercase tracking-wider">
+                  <UserPlus className="w-4 h-4 text-blue-600" />
+                  Formulario de Registro de Ingreso
+                </h2>
+                <button
+                  onClick={() => setCurrentTab('dashboard')}
+                  className="text-[9px] text-slate-500 hover:text-slate-700 transition-colors uppercase tracking-wider font-bold cursor-pointer"
+                >
+                  Volver al Panel
+                </button>
+              </div>
+
+              {/* Tarjeta del Formulario Clinico */}
+              <div className="clinical-card overflow-hidden shadow-sm">
+                <form onSubmit={handleEvaluateTriage} className="p-6 space-y-5">
+                  
+                  {/* 1. Datos Demográficos */}
+                  <div className="space-y-3">
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block border-b border-slate-100 pb-1">
+                      Ficha de Identificación General
+                    </span>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="sm:col-span-2">
+                        <label className="text-[9px] uppercase font-bold tracking-wider text-slate-400 block pl-0.5 mb-1">Nombre Completo</label>
+                        <input
+                          type="text"
+                          value={formData.nombre}
+                          onChange={(e) => setFormData({...formData, nombre: e.target.value})}
+                          placeholder="ej: Andrés Maldonado"
+                          className={`w-full bg-slate-50 border rounded-lg px-3 py-1.5 text-xs text-slate-950 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all font-medium ${
+                            formErrors.nombre ? 'border-red-300 bg-red-50/20' : 'border-slate-200'
+                          }`}
+                        />
+                        {formErrors.nombre && <p className="text-[9px] text-red-500 mt-1 pl-0.5 font-bold">{formErrors.nombre}</p>}
+                      </div>
+
+                      <div>
+                        <label className="text-[9px] uppercase font-bold tracking-wider text-slate-400 block pl-0.5 mb-1">Edad</label>
+                        <input
+                          type="number"
+                          min="0"
+                          max="120"
+                          value={formData.edad}
+                          onChange={(e) => setFormData({...formData, edad: e.target.value})}
+                          placeholder="Años"
+                          className={`w-full bg-slate-50 border rounded-lg px-3 py-1.5 text-xs text-slate-950 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all font-medium ${
+                            formErrors.edad ? 'border-red-300 bg-red-50/20' : 'border-slate-200'
+                          }`}
+                        />
+                        {formErrors.edad && <p className="text-[9px] text-red-500 mt-1 pl-0.5 font-bold">{formErrors.edad}</p>}
+                      </div>
+
+                      <div>
+                        <label className="text-[9px] uppercase font-bold tracking-wider text-slate-400 block pl-0.5 mb-1">Género Clínico</label>
+                        <select
+                          value={formData.genero}
+                          onChange={(e) => setFormData({...formData, genero: e.target.value})}
+                          className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all font-bold"
+                        >
+                          <option value="Masculino">Masculino</option>
+                          <option value="Femenino">Femenino</option>
+                          <option value="Otro">Otro</option>
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="text-[9px] uppercase font-bold tracking-wider text-slate-400 block pl-0.5 mb-1">Tiempo de Evolución de Síntomas</label>
+                        <input
+                          type="text"
+                          value={formData.tiempoSintomas}
+                          onChange={(e) => setFormData({...formData, tiempoSintomas: e.target.value})}
+                          placeholder="ej: 6 horas, 3 días"
+                          className={`w-full bg-slate-50 border rounded-lg px-3 py-1.5 text-xs text-slate-950 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all font-medium ${
+                            formErrors.tiempoSintomas ? 'border-red-300 bg-red-50/20' : 'border-slate-200'
+                          }`}
+                        />
+                        {formErrors.tiempoSintomas && <p className="text-[9px] text-red-500 mt-1 pl-0.5 font-bold">{formErrors.tiempoSintomas}</p>}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2. Sintomatología */}
+                  <div className="space-y-3">
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block border-b border-slate-100 pb-1">
+                      Descripción Diagnóstica y Gravedad
+                    </span>
+
+                    <div>
+                      <label className="text-[9px] uppercase font-bold tracking-wider text-slate-400 block pl-0.5 mb-1">Síntomas Reportados en Admisión</label>
+                      <textarea
+                        rows="3"
+                        value={formData.sintomas}
+                        onChange={(e) => setFormData({...formData, sintomas: e.target.value})}
+                        placeholder="ej: Refiere dolor agudo en hipocondrio derecho irradiado a la espalda, náuseas constantes..."
+                        className={`w-full bg-slate-50 border rounded-lg px-3 py-1.5 text-xs text-slate-950 placeholder-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all resize-none font-medium leading-relaxed ${
+                          formErrors.sintomas ? 'border-red-300 bg-red-50/20' : 'border-slate-200'
+                        }`}
+                      ></textarea>
+                      {formErrors.sintomas && <p className="text-[9px] text-red-500 mt-1 pl-0.5 font-bold">{formErrors.sintomas}</p>}
+                    </div>
+
+                    {/* Escala de dolor con control sutil */}
+                    <div className="space-y-1 bg-slate-50 border border-slate-200 p-3 rounded-lg select-none">
+                      <div className="flex justify-between items-center text-[9px] font-bold tracking-wider text-slate-400">
+                        <span>Escala de Dolor (EVA): <strong className="text-slate-700">{formData.pain}/10</strong></span>
+                        <span className="uppercase font-bold tracking-widest text-slate-500">{
+                          formData.pain <= 3 ? 'Leve' : formData.pain <= 6 ? 'Moderado' : formData.pain <= 8 ? 'Severo' : 'Crítico'
+                        }</span>
+                      </div>
+                      <input
+                        type="range"
+                        min="1"
+                        max="10"
+                        value={formData.pain}
+                        onChange={(e) => setFormData({...formData, pain: parseInt(e.target.value)})}
+                        className="w-full h-1 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-blue-600 mt-2"
+                      />
+                    </div>
+
+                    {/* Sintomatología de Alerta (Checks Planos Profesionales) */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      
+                      <div 
+                        onClick={() => setFormData({...formData, dificultadRespiratoria: !formData.dificultadRespiratoria})}
+                        className={`p-2.5 rounded-lg border flex items-center justify-between cursor-pointer transition-colors select-none ${
+                          formData.dificultadRespiratoria 
+                            ? 'bg-red-50 border-red-200 text-red-700' 
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100/60'
+                        }`}
+                      >
+                        <span className="text-[9px] font-bold uppercase tracking-wider">Dificultad Respiratoria (Disnea)</span>
+                        <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ${
+                          formData.dificultadRespiratoria ? 'bg-red-600 border-red-600 text-white' : 'border-slate-300 bg-white'
+                        }`}>
+                          {formData.dificultadRespiratoria && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                        </div>
+                      </div>
+
+                      <div 
+                        onClick={() => setFormData({...formData, fiebre: !formData.fiebre})}
+                        className={`p-2.5 rounded-lg border flex items-center justify-between cursor-pointer transition-colors select-none ${
+                          formData.fiebre 
+                            ? 'bg-orange-50 border-orange-200 text-orange-700' 
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100/60'
+                        }`}
+                      >
+                        <span className="text-[9px] font-bold uppercase tracking-wider">Fiebre (Temp ≥ 38°C)</span>
+                        <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ${
+                          formData.fiebre ? 'bg-orange-600 border-orange-600 text-white' : 'border-slate-300 bg-white'
+                        }`}>
+                          {formData.fiebre && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                        </div>
+                      </div>
+
+                      <div 
+                        onClick={() => setFormData({...formData, nauseas: !formData.nauseas})}
+                        className={`p-2.5 rounded-lg border flex items-center justify-between cursor-pointer transition-colors select-none ${
+                          formData.nauseas 
+                            ? 'bg-blue-50 border-blue-200 text-blue-700' 
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100/60'
+                        }`}
+                      >
+                        <span className="text-[9px] font-bold uppercase tracking-wider">Vómitos o Náuseas Constantes</span>
+                        <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ${
+                          formData.nauseas ? 'bg-blue-600 border-blue-600 text-white' : 'border-slate-300 bg-white'
+                        }`}>
+                          {formData.nauseas && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                        </div>
+                      </div>
+
+                      <div 
+                        onClick={() => setFormData({...formData, perdidaConciencia: !formData.perdidaConciencia})}
+                        className={`p-2.5 rounded-lg border flex items-center justify-between cursor-pointer transition-colors select-none ${
+                          formData.perdidaConciencia 
+                            ? 'bg-purple-50 border-purple-200 text-purple-700' 
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100/60'
+                        }`}
+                      >
+                        <span className="text-[9px] font-bold uppercase tracking-wider">Pérdida de Conciencia (Síncope)</span>
+                        <div className={`w-3.5 h-3.5 rounded border flex items-center justify-center shrink-0 ${
+                          formData.perdidaConciencia ? 'bg-purple-600 border-purple-600 text-white' : 'border-slate-300 bg-white'
+                        }`}>
+                          {formData.perdidaConciencia && <Check className="w-2.5 h-2.5 stroke-[3]" />}
+                        </div>
+                      </div>
+
+                    </div>
+                  </div>
+
+                  {/* Botón de Clasificación */}
+                  <button
+                    type="submit"
+                    disabled={isEvaluating}
+                    className="w-full bg-blue-600 hover:bg-blue-700 disabled:opacity-70 text-white font-bold py-2.5 px-4 rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer text-xs uppercase tracking-wider mt-4 shadow-sm"
+                  >
+                    {isEvaluating ? (
+                      <>
+                        <div className="w-3.5 h-3.5 border-2 border-white/35 border-t-white rounded-full animate-spin"></div>
+                        <span>Evaluando Directiva de Triage...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4 text-blue-200" />
+                        <span>Clasificar Paciente (Motor IA)</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+              </div>
+
+            </div>
+          )}
+
+          {/* ========================================================================= */}
+          {/* SEC 3: RESULTADO PREVIO DE EVALUACIÓN CLÍNICA                            */}
+          {/* ========================================================================= */}
+          {currentTab === 'result' && evaluationResult && (
+            <div className="max-w-xl mx-auto space-y-4 animate-fadeIn">
+              
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                <h2 className="text-xs font-bold text-slate-900 flex items-center gap-1.5 uppercase tracking-wider">
+                  <Sparkles className="w-4 h-4 text-blue-600" />
+                  Dictamen de Triage Sugerido
+                </h2>
+                <button
+                  onClick={handleEditDraft}
+                  className="text-[9px] text-blue-600 hover:text-blue-750 font-bold uppercase tracking-wider cursor-pointer"
+                >
+                  Modificar Ficha
+                </button>
+              </div>
+
+              {/* Tarjeta Detalle de Resultado */}
+              <div className="clinical-card overflow-hidden shadow-sm flex flex-col">
+                
+                {/* Cabecera */}
+                <div className="p-5 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                  <div>
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">Triage Diagnóstico Asignado</span>
+                    <span className={`text-base font-extrabold block mt-1 ${
+                      evaluationResult.prioridad === 'CRÍTICA' ? 'text-red-650' :
+                      evaluationResult.prioridad === 'URGENTE' ? 'text-orange-650' :
+                      evaluationResult.prioridad === 'ESTABLE' ? 'text-green-650' : 'text-blue-650'
+                    }`}>
+                      Nivel {evaluationResult.nivel} • {evaluationResult.prioridad}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-[9px] font-bold text-slate-400 uppercase tracking-widest block">Área de Admisión Física</span>
+                    <span className="text-xs font-bold text-slate-800 block mt-1">{evaluationResult.area}</span>
+                  </div>
+                </div>
+
+                {/* Detalles de Ficha */}
+                <div className="p-5 space-y-4 text-xs">
+                  <div>
+                    <span className="font-bold text-slate-400 block uppercase text-[9px] tracking-wider mb-1.5">Ficha de Paciente</span>
+                    <div className="text-slate-800 font-bold text-sm bg-slate-50 border border-slate-200 p-3.5 rounded-lg">
+                      {evaluationResult.paciente.nombre} 
+                      <span className="text-slate-500 font-medium text-xs ml-2">
+                        ({evaluationResult.paciente.edad} años, {evaluationResult.paciente.genero})
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Recomendación de IA */}
+                  <div className="bg-blue-50/80 p-4 rounded-xl border border-blue-150">
+                    <span className="font-bold text-blue-700 block uppercase text-[9px] tracking-wider mb-1.5 flex items-center gap-1">
+                      <Sparkles className="w-3.5 h-3.5 text-blue-600" />
+                      Protocolo Clínico y Recomendación IA
+                    </span>
+                    <p className="text-slate-700 leading-relaxed font-bold text-xs">
+                      {evaluationResult.recomendacion}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Controles del Resultado */}
+                <div className="p-3 bg-slate-50 border-t border-slate-200 flex gap-2">
+                  <button
+                    onClick={handleEditDraft}
+                    className="flex-1 bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 font-bold py-2.5 rounded-lg text-xs cursor-pointer uppercase tracking-wider transition-colors"
+                  >
+                    Corregir Ingreso
+                  </button>
+                  <button
+                    onClick={handleConfirmAdmission}
+                    className="flex-[2] bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-lg text-xs cursor-pointer border border-slate-200 uppercase tracking-wider transition-colors shadow-xs"
+                  >
+                    Confirmar Ingreso en Cola Activa
+                  </button>
+                </div>
+
+              </div>
+
+            </div>
+          )}
+
+        </div>
+
+      </div>
+
+      {/* 3. MODAL COMPROBANTE TÉRMICO CLÍNICO (DISEÑO EXCEPCIONAL MONOCROMO) */}
+      {showTicketModal && selectedTicketPatient && (
+        <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-50 animate-fadeIn selection:bg-slate-200">
+          <div className="w-full max-w-[280px] bg-white rounded-xl p-5 font-mono text-[10px] space-y-4 shadow-xl border border-slate-200 relative print-area">
+            
+            {/* Indicador superior estriado */}
+            <div className="absolute top-0 inset-x-0 h-1.5 bg-repeat-x bg-[linear-gradient(135deg,transparent_33.3%,#e2e8f0_33.3%,#e2e8f0_66.6%,transparent_66.6%)] bg-[size:6px_6px]"></div>
+
+            <div className="text-center border-b border-dashed border-slate-300 pb-3 pt-2">
+              <h2 className="text-xs font-black uppercase tracking-tight text-slate-900">MediTriage AI</h2>
+              <span className="text-[8px] text-slate-400 block mt-1">HOSPITAL GENERAL • ADMISIÓN</span>
+            </div>
+
+            <div className="space-y-2.5 text-slate-800">
+              <div>
+                <span className="text-slate-400 block uppercase text-[8px] font-bold">PACIENTE:</span>
+                <span className="font-bold uppercase text-slate-900 text-xs">{selectedTicketPatient.nombre}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-slate-400 block uppercase text-[8px] font-bold">EDAD/GEN:</span>
+                  <span className="font-bold">{selectedTicketPatient.edad}a / {selectedTicketPatient.genero.substring(0,1)}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block uppercase text-[8px] font-bold">TIEMPO:</span>
+                  <span className="font-bold">{getWaitTime(selectedTicketPatient.created_at)}</span>
+                </div>
+              </div>
+              <div className="border-t border-b border-dashed border-slate-200 py-2">
+                <span className="text-slate-400 block uppercase text-[8px] font-bold">TRIAGE ASIGNADO:</span>
+                <span className="font-black text-slate-950 uppercase text-[11px] block mt-0.5">
+                  Nivel {selectedTicketPatient.nivel} - {selectedTicketPatient.prioridad}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 block uppercase text-[8px] font-bold">DERIVACIÓN FÍSICA:</span>
+                <span className="font-bold text-slate-900 uppercase text-[9px] block mt-0.5">{selectedTicketPatient.area}</span>
+              </div>
+            </div>
+
+            <div className="text-[8px] text-slate-400 border-t border-dashed border-slate-200 pt-2 text-center">
+              {new Date(selectedTicketPatient.created_at).toLocaleString([], {hour12: false})}
+            </div>
+
+            {/* Controles del Modal (Ocultados en impresión mediante CSS o manual) */}
+            <div className="flex gap-2 pt-2 select-none font-sans print:hidden">
+              <button 
+                onClick={() => setShowTicketModal(false)}
+                className="flex-1 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold py-2 rounded-lg text-[9px] uppercase tracking-wider transition-colors cursor-pointer border border-slate-200"
+              >
+                Cerrar
+              </button>
+              <button 
+                onClick={() => window.print()}
+                className="flex-1 bg-slate-900 hover:bg-slate-800 text-white font-bold py-2 rounded-lg text-[9px] uppercase tracking-wider transition-colors cursor-pointer flex items-center justify-center gap-1 shadow-sm"
+              >
+                <Printer className="w-3 h-3" />
+                Imprimir
+              </button>
+            </div>
+
+          </div>
+        </div>
+      )}
+
+    </div>
+  );
+}

@@ -1,0 +1,222 @@
+{
+  "name": "MediTriage AI Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "webhook/clasificar",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1d8bf681-36ba-4a58-86d5-a3be63158c38",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1.1,
+      "position": [
+        380,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "model": "gpt-4o-mini",
+        "messages": {
+          "messageValues": [
+            {
+              "role": "system",
+              "message": "Actúa como un sistema avanzado de soporte clínico para triage hospitalario en emergencias, siguiendo criterios médicos del Protocolo de Manchester.\n\nClasifica el caso médico presentado según el nivel de gravedad clínico, dolor y síntomas detallados. Sé extremadamente preciso para evitar el sobretriage (clasificar todo como crítico o urgente cuando es leve/estable):\n- CRÍTICA (Nivel 1 - Rojo): Riesgo vital inmediato. Ej: dolor torácico opresivo agudo (sospecha de infarto) con irradiación y sudoración, disnea severa/ahogo, pérdida de conciencia activa, convulsiones activas, shock anafiláctico, hemorragias masivas no controladas.\n- URGENTE (Nivel 2 - Naranja): Cuadro agudo de alta severidad pero con estabilidad hemodinámica temporal. Ej: fracturas abiertas o con gran deformidad, sospecha de abdomen agudo (apendicitis aguda), dolor agudo severo (dolor >= 7/10), cefalea súbita intensa, fiebre muy alta (>38.5C) con dolor severo.\n- ESTABLE (Nivel 3 - Amarillo): Cuadro agudo o subagudo moderado sin compromiso hemodinámico. Ej: infección urinaria aguda con disuria y fiebre moderada, dolor moderado (4/10 a 6/10), síndrome febril moderado (37.5C a 38.4C) sin disnea, náuseas y vómitos persistentes.\n- LEVE (Nivel 4 - Verde): Paciente estable con sintomatología no urgente. Ej: resfriado común, congestión nasal, tos leve sin disnea, dolor de garganta leve (dolor <= 3/10) sin fiebre, chequeos generales.\n\nDevuelve ÚNICAMENTE un objeto JSON válido con la siguiente estructura, sin texto explicativo extra ni bloques de código de markdown:\n{\n  \"prioridad\": \"CRÍTICA | URGENTE | ESTABLE | LEVE\",\n  \"nivel\": \"1 | 2 | 3 | 4\",\n  \"area\": \"Área médica recomendada (ej: Shock Room, Emergencia General, Consulta Rápida, Consulta Externa)\",\n  \"recomendacion\": \"Instrucción médica inicial y acciones de enfermería sugeridas.\"\n}"
+            },
+            {
+              "role": "user",
+              "message": "Paciente: {{ $node[\"Webhook\"].json.body.nombre }}\nEdad: {{ $node[\"Webhook\"].json.body.edad }}\nGénero: {{ $node[\"Webhook\"].json.body.genero }}\nTiempo con síntomas: {{ $node[\"Webhook\"].json.body.tiempoSintomas }}\nDolor: {{ $node[\"Webhook\"].json.body.pain }}/10\nDificultad respiratoria: {{ $node[\"Webhook\"].json.body.dificultadRespiratoria }}\nFiebre: {{ $node[\"Webhook\"].json.body.fiebre }}\nNáuseas/Vómitos: {{ $node[\"Webhook\"].json.body.nauseas }}\nPérdida de conciencia: {{ $node[\"Webhook\"].json.body.perdidaConciencia }}\nSíntomas detallados: {{ $node[\"Webhook\"].json.body.sintomas }}"
+            }
+          ]
+        },
+        "options": {
+          "responseFormat": "json_object"
+        }
+      },
+      "id": "e0bfa99b-43a5-48fa-bb4e-7bdf013bf69b",
+      "name": "OpenAI Node",
+      "type": "n8n-nodes-base.openAi",
+      "typeVersion": 1,
+      "position": [
+        600,
+        240
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai_credentials_placeholder",
+          "name": "OpenAI API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Procesar el contenido JSON retornado por OpenAI\nconst rawContent = items[0].json.choices[0].message.content;\nconst parsed = JSON.parse(rawContent);\n\nreturn [{\n  json: {\n    ...items[0].json.body, // conservamos datos originales del body\n    prioridad: parsed.prioridad,\n    nivel: parsed.nivel,\n    area: parsed.area,\n    recomendacion: parsed.recomendacion\n  }\n}];"
+      },
+      "id": "76495b6a-dfc8-47fb-8600-47bdf2ea428d",
+      "name": "Procesar JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        820,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO pacientes (nombre, edad, genero, sintomas, tiempo_sintomas, dolor, dificultad_respiratoria, fiebre, nauseas, perdida_conciencia, prioridad, nivel, area, recomendacion)\nVALUES (\n  '{{ $json.nombre }}',\n  {{ $json.edad }},\n  '{{ $json.genero }}',\n  '{{ $json.sintomas }}',\n  '{{ $json.tiempoSintomas }}',\n  {{ $json.pain }},\n  {{ $json.dificultadRespiratoria }},\n  {{ $json.fiebre }},\n  {{ $json.nauseas }},\n  {{ $json.perdidaConciencia }},\n  '{{ $json.prioridad }}',\n  '{{ $json.nivel }}',\n  '{{ $json.area }}',\n  '{{ $json.recomendacion }}'\n)\nRETURNING id, created_at;"
+      },
+      "id": "18f9fa4b-d71d-4074-a698-e760bf0de383",
+      "name": "Guardar PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.2,
+      "position": [
+        1040,
+        240
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "postgres_credentials_placeholder",
+          "name": "PostgreSQL Credentials"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "type": "string"
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.prioridad }}",
+              "rightValue": "CRÍTICA",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "8939ac12-88f5-4d56-a185-5b43abde48e7",
+      "name": "Evaluar Prioridad",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1260,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "f519ac12-88f5-4d56-a185-5b43abde9999",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1520,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "notice": "Si la prioridad es crítica, aquí se puede añadir un nodo de Telegram, Email o Webhook externo de alertas en tiempo real."
+      },
+      "id": "c1a9ac12-88f5-4d56-a185-5b43abde8888",
+      "name": "Enviar Alertas (Opcional)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1520,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "OpenAI Node",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI Node": {
+      "main": [
+        [
+          {
+            "node": "Procesar JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Procesar JSON": {
+      "main": [
+        [
+          {
+            "node": "Guardar PostgreSQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar PostgreSQL": {
+      "main": [
+        [
+          {
+            "node": "Evaluar Prioridad",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluar Prioridad": {
+      "main": [
+        [
+          {
+            "node": "Enviar Alertas (Opcional)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "id": "m9A8s7d6F5g4H3j2",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
